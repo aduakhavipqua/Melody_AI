@@ -6,62 +6,46 @@ from sklearn.ensemble import RandomForestClassifier
 import joblib
 from pathlib import Path
 
-print("Đang tải dữ liệu từ features_3_sec.csv...")
-df = pd.read_csv(r'C:\abcxyz123\btl\CD\design\data\features_3_sec.csv')
+DATA_PATH = r'C:\abcxyz123\btl\CD\Melody_AI\data\features_3_sec.csv'
+print(f"Đang tải dữ liệu từ {DATA_PATH}...")
+df = pd.read_csv(DATA_PATH)
 
 # Tạo track_id từ filename để chia tập train/test không bị rò rỉ dữ liệu (Data Leakage)
 df['track_id'] = df['filename'].apply(lambda x: '.'.join(x.split('.')[:2]))
 
-X = df.drop(columns=['filename', 'length', 'label', 'track_id'])
+feature_cols = [c for c in df.columns if c not in ('filename', 'length', 'label', 'track_id')]
+X = df[feature_cols]
 y = df['label']
 groups = df['track_id']
 
-# Mã hóa nhãn thể loại nhạc
+# Mã hóa nhãn thể loại nhạc (10 thể loại)
 le = LabelEncoder()
 y_encoded = le.fit_transform(y)
 
-# Chuẩn hóa đặc trưng
-scaler = StandardScaler()
-X_scaled = scaler.fit_transform(X)
-
-# Chia tập Train/Test theo bài hát (Group Split)
+# Chia tập Train/Test theo bài hát (Group Split) trước khi scale để tránh data leakage
 gss = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
-train_idx, test_idx = next(gss.split(X_scaled, y_encoded, groups))
+train_idx, test_idx = next(gss.split(X, y_encoded, groups))
 
-X_train, X_test = X_scaled[train_idx], X_scaled[test_idx]
+X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
 y_train, y_test = y_encoded[train_idx], y_encoded[test_idx]
+
+# Chuẩn hóa đặc trưng (chỉ fit trên tập Train)
+scaler = StandardScaler()
+X_train_scaled = scaler.fit_transform(X_train)
+X_test_scaled = scaler.transform(X_test)
 
 print(f"Đang huấn luyện mô hình trên {len(X_train)} mẫu...")
 clf = RandomForestClassifier(n_estimators=200, random_state=42)
-clf.fit(X_train, y_train)
+clf.fit(X_train_scaled, y_train)
 
-# Đánh giá nhanh
-acc = clf.score(X_test, y_test)
+acc = clf.score(X_test_scaled, y_test)
 print(f"Độ chính xác trên tập Test: {acc * 100:.2f}%")
+print("Danh sách thể loại:", list(le.classes_))
 
 # Lưu mô hình, scaler và encoder vào thư mục model/
 Path("model").mkdir(exist_ok=True)
 joblib.dump(clf, 'model/music_classifier.pkl')
 joblib.dump(scaler, 'model/scaler.pkl')
 joblib.dump(le, 'model/label_encoder.pkl')
-
-# Tạo file song_index.npz mẫu chứa danh sách bài hát để hệ thống truy vấn
-titles = [
-    "Mưa tháng sáu", "Có chắc yêu là đây", "Bước qua mùa cô đơn",
-    "Nơi này có anh", "Lạ lùng", "Chạy ngay đi", "Hồng nhan",
-    "Lạc trôi", "Đã lỡ yêu em nhiều", "Em của ngày hôm qua"
-]
-artists = [
-    "Văn Mai Hương", "Sơn Tùng M-TP", "Vũ", "Sơn Tùng M-TP",
-    "Vũ", "Sơn Tùng M-TP", "Jack", "Sơn Tùng M-TP", "JustaTee", "Sơn Tùng M-TP"
-]
-dummy_emb = np.random.randn(len(titles), 64)
-
-np.savez('model/song_index.npz',
-         titles=np.array(titles),
-         artists=np.array(artists),
-         audio=dummy_emb,
-         melody=dummy_emb,
-         lyrics=dummy_emb)
 
 print("Huấn luyện và lưu trữ hoàn tất trong thư mục model/!")
